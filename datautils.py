@@ -31,13 +31,17 @@ def get_wikitext2(nsamples, seed, seqlen, model):
 
 def get_ptb(nsamples, seed, seqlen, model):
     from datasets import load_dataset
-    traindata = load_dataset('ptb_text_only', 'penn_treebank', split='train')
-    valdata = load_dataset('ptb_text_only', 'penn_treebank', split='validation')
+    # traindata = load_dataset('ptb_text_only', 'penn_treebank', split='train')
+    # valdata = load_dataset('ptb_text_only', 'penn_treebank', split='validation')
+    with open('datasets/ptb/ptb.train.txt', 'r') as f:
+        traindata = f.read()
+    with open('datasets/ptb/ptb.valid.txt', 'r') as f:
+        valdata = f.read()
 
     from transformers import AutoTokenizer 
     tokenizer = AutoTokenizer.from_pretrained(model, use_fast=False)
-    trainenc = tokenizer("\n\n".join(traindata['sentence']), return_tensors='pt')
-    testenc = tokenizer("\n\n".join(valdata['sentence']), return_tensors='pt')
+    trainenc = tokenizer(traindata, return_tensors='pt')
+    testenc = tokenizer(valdata, return_tensors='pt')
 
     import random
     random.seed(seed)
@@ -173,3 +177,7 @@ def get_loaders(
         if 'new' in name:
             return get_c4_new(nsamples, seed, seqlen, model)
         return get_c4(nsamples, seed, seqlen, model)
+
+
+if __name__ == '__main__':
+    get_ptb(128, 0, 128, "facebook/opt-125m")

@@ -226,48 +226,6 @@ def opt_eval(model, testenc, dev):
 
     model.config.use_cache = use_cache
 
-# TODO: perform packing on GPU
-def opt_pack3(model, quantizers):
-    layers = find_layers(model)
-    layers = {n: layers[n] for n in quantizers}
-    make_quant3(model, quantizers, faster=args.faster_kernel)
-    qlayers = find_layers(model, [Quant3Linear])
-    print('Packing ...')
-    for name in qlayers:
-        print(name)
-        quantizers[name] = quantizers[name].cpu()
-        qlayers[name].pack(layers[name], quantizers[name].scale, quantizers[name].zero)
-    print('Done.')
-    return model
-
-def load_quant3(model, checkpoint):
-    from transformers import OPTConfig, OPTForCausalLM 
-    config = OPTConfig.from_pretrained(model)
-    def noop(*args, **kwargs):
-        pass
-    torch.nn.init.kaiming_uniform_ = noop 
-    torch.nn.init.uniform_ = noop 
-    torch.nn.init.normal_ = noop 
-
-    torch.set_default_dtype(torch.half)
-    transformers.modeling_utils._init_weights = False
-    torch.set_default_dtype(torch.half)
-    model = OPTForCausalLM(config)
-    torch.set_default_dtype(torch.float)
-    model = model.eval()
-    layers = find_layers(model)
-    for name in ['model.decoder.project_out', 'model.decoder.project_in', 'lm_head']:
-        if name in layers:
-            del layers[name]
-    make_quant3(model, layers, faster=args.faster_kernel)
-
-    print('Loading model ...')
-    model.load_state_dict(torch.load(checkpoint))
-    model.seqlen = model.config.max_position_embeddings
-    print('Done.')
-
-    return model
-
 def opt_multigpu(model, gpus):
     model.model.decoder.embed_tokens = model.model.decoder.embed_tokens.to(gpus[0])
     model.model.decoder.embed_positions = model.model.decoder.embed_positions.to(gpus[0])
@@ -432,10 +390,37 @@ if __name__ == '__main__':
         help='Whether to use static groups; recommended when using `--actorder` for more efficient inference.'
     )
 
+
+    parser.add_argument(
+        '--exponent_bits', type=int, default=5, choices=[4, 5, 8],
+        help='#bits to use for the exponent in the floating point format;'
+    )
+    parser.add_argument(
+        '--mantissa_bits', type=int, default=2, choices=[2, 3, 7, 10],
+        help='#bits to use for the mantissa in the floating point format;'
+    )
+    parser.add_argument(
+        '--e-share-groupsize', type=int, default=-1,
+        help='Groupsize for sharing the exponent; default uses full row.'
+    )
+    parser.add_argument(
+        '--fp-scaling', action='store_true',
+        help='Add a scaling factor to the floating point quantize.'
+    )
+    parser.add_argument(
+        '--fp-bias', action='store_true',
+        help='Add a bias term to the floating point quantize.'
+    )
+    parser.add_argument(
+        '--scaling-groupsize', type=int, default=-1,
+        help='Groupsize for fp quant scaling and bias; default uses full row.'
+    )
+
+
     args = parser.parse_args()
 
     if args.load:
-        model = load_quant3(args.model, args.load)
+        pass
     else:
         model = get_opt(args.model)
         model.eval()
@@ -470,7 +455,3 @@ if __name__ == '__main__':
         )
         print(dataset)
         opt_eval(model, testloader, DEV)
-
-    if args.save:
-        opt_pack3(model, quantizers)
-        torch.save(model.state_dict(), args.save) 
